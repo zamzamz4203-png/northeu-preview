@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Northeu Preview - JavaScript</title>
+<style>
+  html, body {
+    margin:0; padding:0; width:100%; height:100%;
+    overflow:hidden; background:#061126; touch-action:none;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  }
+  #game {
+    position:fixed; inset:0; width:100vw; height:100vh;
+    background:#07122a; display:block;
+  }
+  #startScreen {
+    position:fixed; inset:0; z-index:30;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    background:radial-gradient(circle at center, rgba(55,145,255,.35), rgba(0,0,0,.75));
+    color:white; text-align:center;
+  }
+  #startBtn {
+    margin-top:26px; padding:22px 58px; border-radius:26px;
+    border:3px solid rgba(255,255,255,.85);
+    background:linear-gradient(180deg,#ff9b28,#ff5b00);
+    color:white; font-size:34px; font-weight:900;
+    box-shadow:0 0 30px rgba(255,139,0,.75);
+  }
+  #title {font-size:34px; font-weight:900; letter-spacing:.5px;}
+  #sub {font-size:15px; opacity:.9; margin-top:8px;}
+  .controls {
+    position:fixed; z-index:20; bottom:calc(18px + env(safe-area-inset-bottom));
+    display:flex; gap:12px; user-select:none; -webkit-user-select:none;
+  }
+  #leftControls {left:calc(18px + env(safe-area-inset-left)); flex-direction:column;}
+  #rightControls {right:calc(18px + env(safe-area-inset-right)); flex-direction:row;}
+  .btn {
+    width:82px; height:82px; border-radius:24px;
+    border:2px solid rgba(255,255,255,.72);
+    background:rgba(12,24,52,.72); color:white;
+    font-size:34px; font-weight:900;
+    box-shadow:0 0 18px rgba(0,190,255,.35);
+    backdrop-filter:blur(6px);
+    display:flex; align-items:center; justify-content:center;
+  }
+  .btn:active, .btn.active {
+    background:rgba(0,207,255,.85); transform:scale(.96);
+  }
+  #hud {
+    position:fixed; z-index:15; top:calc(14px + env(safe-area-inset-top)); left:18px;
+    color:white; background:rgba(0,0,0,.35); padding:10px 14px;
+    border-radius:14px; font-weight:800; font-size:14px;
+  }
+  #hint {
+    position:fixed; z-index:15; top:calc(14px + env(safe-area-inset-top)); right:18px;
+    color:white; background:rgba(0,0,0,.35); padding:10px 14px;
+    border-radius:14px; font-weight:700; font-size:13px;
+  }
+  @media (orientation: portrait) {
+    #rotate {
+      display:flex;
+    }
+  }
+  @media (orientation: landscape) {
+    #rotate {
+      display:none;
+    }
+  }
+  #rotate {
+    position:fixed; inset:0; z-index:40;
+    align-items:center; justify-content:center; text-align:center;
+    color:white; background:#061126; font-size:22px; font-weight:900; padding:25px;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="startScreen">
+  <div id="title">NORTHEU EXPRESS PREVIEW</div>
+  <div id="sub">JavaScript 버전 · iPhone Safari 가로화면 권장</div>
+  <button id="startBtn">START</button>
+</div>
+
+<div id="hud">구간: <span id="section">대기</span> · 속도 <span id="speed">0</span></div>
+<div id="hint">왼쪽: 전진/후진 · 오른쪽: 좌회전/우회전</div>
+
+<div id="leftControls" class="controls">
+  <div class="btn" id="forward">▲</div>
+  <div class="btn" id="back">▼</div>
+</div>
+<div id="rightControls" class="controls">
+  <div class="btn" id="left">◀</div>
+  <div class="btn" id="right">▶</div>
+</div>
+
+<div id="rotate">iPhone을 가로화면으로 돌려주세요</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const sectionEl = document.getElementById("section");
+  const speedEl = document.getElementById("speed");
+  const startScreen = document.getElementById("startScreen");
+
+  let W=0, H=0, started=false;
+  let pos=0, speed=0, steer=0, curve=0;
+  const keys = {forward:false, back:false, left:false, right:false};
+
+  const sections = [
+    [0, "네온 직선 터널"],
+    [450, "완만한 좌커브"],
+    [900, "기둥 터널"],
+    [1350, "유리 난간 고속로"],
+    [1800, "연속 커브"],
+    [2300, "외부 브릿지"],
+    [2800, "협곡 좁은길"],
+    [3300, "컬러 레인 구간"]
+  ];
+  const trackLen = 3800;
+
+  function resize(){
+    W = canvas.width = Math.floor(innerWidth * devicePixelRatio);
+    H = canvas.height = Math.floor(innerHeight * devicePixelRatio);
+    canvas.style.width = innerWidth + "px";
+    canvas.style.height = innerHeight + "px";
+    ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+    W = innerWidth; H = innerHeight;
+  }
+  addEventListener("resize", resize);
+  resize();
+
+  function clickSound(){
+    try{
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.frequency.value = 880;
+      osc.type = "square";
+      gain.gain.setValueAtTime(0.08, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.08);
+      osc.connect(gain).connect(ac.destination);
+      osc.start();
+      osc.stop(ac.currentTime + 0.08);
+    }catch(e){}
+  }
+
+  document.getElementById("startBtn").addEventListener("click", () => {
+    clickSound();
+    started = true;
+    startScreen.style.display = "none";
+  }, {passive:false});
+
+  function bindBtn(id, prop){
+    const el = document.getElementById(id);
+    const down = e => { e.preventDefault(); keys[prop]=true; el.classList.add("active"); clickSound(); };
+    const up = e => { e.preventDefault(); keys[prop]=false; el.classList.remove("active"); };
+    el.addEventListener("touchstart", down, {passive:false});
+    el.addEventListener("touchend", up, {passive:false});
+    el.addEventListener("touchcancel", up, {passive:false});
+    el.addEventListener("mousedown", down);
+    addEventListener("mouseup", up);
+  }
+  bindBtn("forward","forward");
+  bindBtn("back","back");
+  bindBtn("left","left");
+  bindBtn("right","right");
+
+  addEventListener("keydown", e=>{
+    if(e.key==="ArrowUp"||e.key==="w") keys.forward=true;
+    if(e.key==="ArrowDown"||e.key==="s") keys.back=true;
+    if(e.key==="ArrowLeft"||e.key==="a") keys.left=true;
+    if(e.key==="ArrowRight"||e.key==="d") keys.right=true;
+  });
+  addEventListener("keyup", e=>{
+    if(e.key==="ArrowUp"||e.key==="w") keys.forward=false;
+    if(e.key==="ArrowDown"||e.key==="s") keys.back=false;
+    if(e.key==="ArrowLeft"||e.key==="a") keys.left=false;
+    if(e.key==="ArrowRight"||e.key==="d") keys.right=false;
+  });
+
+  function currentSection(){
+    let name = sections[0][1];
+    for(const [s,n] of sections) if(pos >= s) name=n;
+    return name;
+  }
+
+  function roadCenterAt(depth){
+    const t = (pos/220) + depth*2.2;
+    const base = Math.sin(t)*0.20 + Math.sin(t*0.45)*0.30;
+    return W/2 + (base - steer*0.35) * W * (1-depth);
+  }
+
+  function drawSky(){
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,"#11194d");
+    g.addColorStop(.48,"#355bd8");
+    g.addColorStop(.55,"#65c6ff");
+    g.addColorStop(1,"#14214a");
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+
+    // ceiling
+    ctx.fillStyle="rgba(10,18,48,.75)";
+    ctx.beginPath();
+    ctx.moveTo(0,0); ctx.lineTo(W,0); ctx.lineTo(W,H*.25); ctx.lineTo(W*.62,H*.38); ctx.lineTo(W*.38,H*.38); ctx.lineTo(0,H*.25); ctx.closePath(); ctx.fill();
+
+    // neon ceiling strips
+    for(let i=0;i<8;i++){
+      ctx.strokeStyle = i%2? "rgba(255,80,240,.55)" : "rgba(0,230,255,.55)";
+      ctx.lineWidth=3;
+      ctx.beginPath();
+      ctx.moveTo(W*.1 + i*W*.12, H*.06);
+      ctx.lineTo(W*.45 + i*W*.02, H*.34);
+      ctx.stroke();
+    }
+  }
+
+  function drawRoad(){
+    const horizon = H*.43;
+    const layers = 34;
+    for(let i=layers;i>=0;i--){
+      const d1=i/layers, d2=(i+1)/layers;
+      const y1=horizon + (H-horizon)*Math.pow(d1,1.7);
+      const y2=horizon + (H-horizon)*Math.pow(d2,1.7);
+      const c1=roadCenterAt(d1), c2=roadCenterAt(d2);
+      const w1=90 + W*1.05*d1, w2=90 + W*1.05*d2;
+
+      ctx.fillStyle = i%2 ? "#326eee" : "#2d86ff";
+      ctx.beginPath();
+      ctx.moveTo(c1-w1/2,y1); ctx.lineTo(c1+w1/2,y1);
+      ctx.lineTo(c2+w2/2,y2); ctx.lineTo(c2-w2/2,y2);
+      ctx.closePath(); ctx.fill();
+
+      // grid/ice texture
+      ctx.strokeStyle="rgba(190,240,255,.12)";
+      ctx.lineWidth=1;
+      ctx.beginPath(); ctx.moveTo(c1-w1*.25,y1); ctx.lineTo(c2-w2*.25,y2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(c1+w1*.25,y1); ctx.lineTo(c2+w2*.25,y2); ctx.stroke();
+    }
+
+    // neon rail lines
+    for(const side of [-1,1]){
+      ctx.strokeStyle = side<0 ? "rgba(0,255,255,.85)" : "rgba(255,80,255,.8)";
+      ctx.lineWidth=5;
+      ctx.beginPath();
+      for(let i=0;i<=layers;i++){
+        const d=i/layers;
+        const y=horizon + (H-horizon)*Math.pow(d,1.7);
+        const c=roadCenterAt(d);
+        const rw=90 + W*1.05*d;
+        const x=c + side*rw*.52;
+        if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      }
+      ctx.stroke();
+    }
+
+    // center arrows
+    for(let i=0;i<9;i++){
+      const d=((i*0.11 + (pos%180)/180) % 1);
+      const y=horizon + (H-horizon)*Math.pow(d,1.7);
+      const c=roadCenterAt(d);
+      const s=18 + d*38;
+      ctx.fillStyle="rgba(255,236,75,.75)";
+      ctx.beginPath();
+      ctx.moveTo(c, y-s*.9);
+      ctx.lineTo(c+s*.75, y);
+      ctx.lineTo(c+s*.25, y);
+      ctx.lineTo(c+s*.25, y+s*.6);
+      ctx.lineTo(c-s*.25, y+s*.6);
+      ctx.lineTo(c-s*.25, y);
+      ctx.lineTo(c-s*.75, y);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+
+  function drawObjects(){
+    const horizon=H*.43;
+    // pillars/windows
+    for(let i=0;i<12;i++){
+      const d=((i*.095 + (pos%260)/260)%1);
+      const y=horizon + (H-horizon)*Math.pow(d,1.65);
+      const c=roadCenterAt(d);
+      const rw=100 + W*1.15*d;
+      const scale=.25 + d*1.8;
+      for(const side of [-1,1]){
+        const x=c + side*rw*.62;
+        ctx.fillStyle="rgba(90,105,160,.78)";
+        ctx.fillRect(x-side*18*scale, y-120*scale, side*36*scale, 130*scale);
+        ctx.fillStyle="rgba(120,230,255,.55)";
+        ctx.fillRect(x-side*28*scale, y-88*scale, side*18*scale, 42*scale);
+        ctx.fillStyle="rgba(255,90,255,.55)";
+        ctx.fillRect(x-side*30*scale, y+5*scale, side*45*scale, 8*scale);
+      }
+    }
+
+    // chevron signs on curves
+    for(let i=0;i<7;i++){
+      const d=((i*.14 + (pos%320)/320)%1);
+      const y=horizon + (H-horizon)*Math.pow(d,1.7);
+      const c=roadCenterAt(d);
+      const rw=100 + W*1.1*d;
+      const x=c + rw*.42;
+      const s=22+d*40;
+      ctx.fillStyle="rgba(105,65,220,.85)";
+      ctx.fillRect(x, y-s*.9, s*2.1, s*.65);
+      ctx.fillStyle="#ffd84a";
+      for(let k=0;k<4;k++){
+        ctx.beginPath();
+        ctx.moveTo(x+10+k*s*.45, y-s*.78);
+        ctx.lineTo(x+28+k*s*.45, y-s*.58);
+        ctx.lineTo(x+10+k*s*.45, y-s*.38);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+
+    // track name gate
+    if(pos % 900 < 260){
+      const d = .18 + (pos%260)/260*.12;
+      const y=horizon + (H-horizon)*Math.pow(d,1.7);
+      const c=roadCenterAt(d);
+      ctx.fillStyle="rgba(20,40,90,.85)";
+      ctx.fillRect(c-120,y-100,240,46);
+      ctx.fillStyle="#8ff7ff";
+      ctx.font="bold 18px -apple-system";
+      ctx.textAlign="center";
+      ctx.fillText("NORTHEU EXPRESS",c,y-70);
+    }
+  }
+
+  function drawKart(){
+    const x=W/2, y=H*.78;
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(steer*.12);
+    ctx.fillStyle="rgba(0,255,255,.28)";
+    ctx.beginPath(); ctx.ellipse(0,18,70,20,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle="#b8ff25";
+    ctx.beginPath(); ctx.ellipse(0,-18,25,20,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle="#e8f3ff";
+    ctx.fillRect(-26,0,52,28);
+    ctx.fillStyle="#111827";
+    ctx.fillRect(-34,10,14,20); ctx.fillRect(20,10,14,20);
+    ctx.fillStyle="rgba(255,120,0,.85)";
+    ctx.beginPath(); ctx.moveTo(-18,30); ctx.lineTo(-7,58); ctx.lineTo(0,30); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(18,30); ctx.lineTo(7,58); ctx.lineTo(0,30); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  function update(){
+    if(started){
+      if(keys.forward) speed += .18;
+      if(keys.back) speed -= .12;
+      speed *= .985;
+      speed = Math.max(-3, Math.min(12, speed));
+      if(keys.left) steer -= .035;
+      if(keys.right) steer += .035;
+      steer *= .92;
+      pos = (pos + speed + trackLen) % trackLen;
+    }
+    sectionEl.textContent = started ? currentSection() : "대기";
+    speedEl.textContent = Math.round(Math.abs(speed)*28);
+  }
+
+  function render(){
+    update();
+    drawSky();
+    drawRoad();
+    drawObjects();
+    drawKart();
+    requestAnimationFrame(render);
+  }
+  render();
+})();
+</script>
+</body>
+</html>
